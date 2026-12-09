@@ -12,6 +12,7 @@ Fences for the KDE Plasma 6 desktop. A fence is a titled box on the desktop that
 - **Selecting:** click, Ctrl+click, Shift+click, drag a selection rectangle, or press Ctrl+A. Actions apply to everything selected.
 - **Icons:** set the size, the gaps between icons, how many lines of name show, and whether icons spread across the full width. Hold Ctrl and scroll to resize icons quickly.
 - **Plasma themes:** use your Plasma style's background (solid or translucent), your colour scheme, a custom colour, or no background at all.
+- **Blur:** blur the wallpaper behind a fence, matching your KWin blur effect (Blur or [Better Blur DX](https://github.com/xarblu/kwin-effects-better-blur-dx)) or using your own settings.
 - **Title bar:** show or hide it, set its alignment and size, and show the icon count when the fence is rolled up.
 - **Keyboard:** arrow keys move, Enter opens, Delete moves to the Trash, Esc clears the selection.
 - **Lock:** stop icons being added, removed or moved by accident.
@@ -76,6 +77,21 @@ A fence stores its icons in a hidden folder, `~/Desktop/.fences/<folder>`. Plasm
 
 Removing a fence widget does **not** delete its icons, but they stay hidden. Use **Remove Fence** from the fence's right-click menu: it returns the icons to the desktop first. If you removed a fence another way, add a new one and enter the old folder name under *Storage folder*.
 
+## Blur
+
+Turn it on under *Configure Fence… → Appearance → Blur*. It looks best with a see-through background, such as *Plasma style, translucent* or a lower opacity.
+
+KWin can't blur behind desktop widgets. They're drawn inside the desktop window together with the wallpaper, so there's nothing behind them for KWin to blur. Fenced blurs the wallpaper itself instead.
+
+With **Match the desktop's blur effect**, Fenced reads your blur effect's settings from `~/.config/kwinrc` and copies them:
+
+- **Better Blur DX:** strength, noise, brightness, saturation and contrast.
+- **KWin's built-in Blur:** strength and noise.
+
+Fenced uses the same strength scale and colour formula as these effects, and picks up changes within about 15 seconds. Better Blur DX's refraction ("liquid glass") isn't copied. If no blur effect is enabled, or you choose **Custom**, the sliders on that page are used instead.
+
+The blur only includes the wallpaper, not desktop icons or windows behind the fence.
+
 ## Troubleshooting
 
 To see errors, watch Plasma's log while you use a fence:
@@ -85,6 +101,10 @@ journalctl --user -f | grep -i -e fenced -e plasmashell
 ```
 
 If a change doesn't show up after updating, restart Plasma with `systemctl --user restart plasma-plasmashell`.
+
+## Development
+
+The QML is loaded straight from the package, so you can edit, run `./install.sh`, and restart Plasma to see changes. After editing a shader in `contents/shaders/`, rebuild it with `tools/build-shaders.sh`; this needs Qt 6's `qsb`.
 
 ## Licence
 

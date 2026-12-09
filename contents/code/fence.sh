@@ -135,6 +135,31 @@ properties|showitem)
         /org/freedesktop/FileManager1 "org.freedesktop.FileManager1.$method" \
         "array:string:$urls" "string:"
     ;;
+blurconfig)
+    # Which KWin blur effect is active and its settings, as one TAB-separated line:
+    #   effect strength(1-15) noise(0-255) brightness% saturation% contrast%
+    # effect is better-blur-dx, blur or none. Defaults follow each effect's kcfg.
+    awk -F= '
+        /^\[/ { grp = $0; next }
+        index($0, "=") == 0 { next }
+        {
+            key = $1; val = substr($0, index($0, "=") + 1)
+            if (grp == "[Plugins]") plug[key] = val
+            else if (grp == "[Effect-better-blur-dx]") dx[key] = val
+            else if (grp == "[Effect-blur]") kb[key] = val
+        }
+        function get(arr, k, d) { return (k in arr) && arr[k] != "" ? arr[k] : d }
+        END {
+            if (plug["better_blur_dxEnabled"] == "true")
+                printf "better-blur-dx\t%s\t%s\t%s\t%s\t%s\n", get(dx, "BlurStrength", 15), get(dx, "NoiseStrength", 5),
+                       get(dx, "Brightness", 100), get(dx, "Saturation", 150), get(dx, "Contrast", 100)
+            else if (plug["blurEnabled"] != "false")
+                printf "blur\t%s\t%s\t100\t100\t100\n", get(kb, "BlurStrength", 15), get(kb, "NoiseStrength", 5)
+            else
+                printf "none\t0\t0\t100\t100\t100\n"
+        }
+    ' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc" 2>/dev/null || printf 'none\t0\t0\t100\t100\t100\n'
+    ;;
 *)
     echo "unknown command: $cmd" >&2; exit 2
     ;;

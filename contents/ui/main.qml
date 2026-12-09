@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQuick.Effects
 import QtCore
 import Qt.labs.folderlistmodel
 
@@ -36,6 +37,21 @@ PlasmoidItem {
     readonly property var iconSizes: [16, 22, 32, 48, 64, 96, 128, 192, 256]
     readonly property int itemWidth: Math.round(Math.max(iconSize + Kirigami.Units.largeSpacing * 2,
                                                           iconSize * 0.6 + Kirigami.Units.gridUnit * 3.5))
+
+    // ---- blur behind ---------------------------------------------------------
+    // KWin cannot blur behind desktop widgets (they are drawn inside the desktop window,
+    // together with the wallpaper), so the fence blurs the wallpaper itself, using the
+    // same strength table and colour matrix as KWin's Blur / Better Blur DX.
+    readonly property var wallpaperItem: Plasmoid.containment ? Plasmoid.containment.wallpaperGraphicsObject : null
+    property var systemBlur: null                   // {effect, strength, noise, brightness, saturation, contrast}
+    readonly property bool blurOn: cfg.blurBehind && !!wallpaperItem
+    readonly property bool useSystemBlur: cfg.blurSource === 0 && !!systemBlur && systemBlur.effect !== "none"
+    readonly property var blurParams: useSystemBlur ? systemBlur
+        : { strength: cfg.blurStrength, noise: cfg.blurNoise, brightness: cfg.blurBrightness,
+            saturation: cfg.blurSaturation, contrast: cfg.blurContrast }
+    readonly property real blurRadius: kawaseRadius(blurParams.strength)
+    readonly property matrix4x4 blurColorMatrix: colorMatrix(blurParams.saturation / 100, blurParams.contrast / 100,
+                                                             blurParams.brightness / 100)
 
     // ---- behaviour -----------------------------------------------------------
     readonly property bool singleClick: cfg.clickMode === 1 || (cfg.clickMode === 0 && Qt.styleHints.singleClickActivation)
@@ -221,6 +237,41 @@ PlasmoidItem {
         const a = Plasmoid.internalAction("configure")
         if (a) a.trigger()
     }
+    // Approximate pixel radius of KWin's dual-Kawase blur for a strength of 1-15. Uses the
+    // same step table as KWin: 15 steps spread over 4 downsample iterations.
+    function kawaseRadius(strength) {
+        const ranges = [[1, 2], [2, 3], [2, 5], [3, 8]]
+        const total = ranges.reduce((a, r) => a + r[1] - r[0], 0)
+        const steps = []
+        let remaining = 15
+        for (let i = 0; i < ranges.length; ++i) {
+            let n = Math.ceil((ranges[i][1] - ranges[i][0]) / total * 15)
+            remaining -= n
+            if (remaining < 0) n += remaining
+            for (let j = 1; j <= n; ++j)
+                steps.push({ iteration: i + 1, offset: ranges[i][0] + (ranges[i][1] - ranges[i][0]) / n * j })
+        }
+        const st = steps[Math.max(1, Math.min(15, Math.round(strength))) - 1]
+        return st.offset * Math.pow(2, st.iteration) * 1.5
+    }
+    // KWin's colorTransformMatrix(): contrast * saturation * brightness
+    function colorMatrix(s, c, b) {
+        const r = (1 - s) * 0.2126, g = (1 - s) * 0.7152, bl = (1 - s) * 0.0722
+        const sat = Qt.matrix4x4(r + s, r, r, 0,  g, g + s, g, 0,  bl, bl, bl + s, 0,  0, 0, 0, 1)
+        const t = (1 - c) / 2
+        const con = Qt.matrix4x4(c, 0, 0, 0,  0, c, 0, 0,  0, 0, c, 0,  t, t, t, 1)
+        const bri = Qt.matrix4x4(b, 0, 0, 0,  0, b, 0, 0,  0, 0, b, 0,  0, 0, 0, 1)
+        return con.times(sat).times(bri)
+    }
+    function readSystemBlur() {
+        exec.run(helperCmd(["blurconfig"]), out => {
+            const f = out.trim().split("\t")
+            if (f.length < 6) return
+            const v = { effect: f[0], strength: +f[1], noise: +f[2], brightness: +f[3], saturation: +f[4], contrast: +f[5] }
+            if (JSON.stringify(v) !== JSON.stringify(systemBlur)) systemBlur = v
+        })
+    }
+
     function stepIconSize(d) {
         let i = 0
         for (let k = 1; k < iconSizes.length; ++k)
@@ -255,6 +306,14 @@ PlasmoidItem {
         onCountChanged: refreshTimer.restart()
     }
     Timer { id: refreshTimer; interval: 150; onTriggered: root.refresh() }
+    // follow changes to the blur effect's settings
+    Timer {
+        interval: 15000
+        repeat: true
+        running: root.cfg.blurBehind && root.cfg.blurSource === 0
+        triggeredOnStart: true
+        onTriggered: root.readSystemBlur()
+    }
     Timer { id: rebuildTimer; interval: 0; onTriggered: root.rebuild() }
     Timer {
         id: pendingMoveTimer
@@ -344,6 +403,90 @@ PlasmoidItem {
             readonly property real radius: root.cfg.cornerRadius >= 0 ? root.cfg.cornerRadius : Kirigami.Units.cornerRadius
             height: root.collapsed ? collapsedHeight : fence.height
             Behavior on height { NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+
+            // -- blurred wallpaper (drawn under the background)
+            Item {
+                id: blurLayer
+                anchors.fill: parent
+                visible: root.blurOn && width > 0 && height > 0
+
+                // where the fence sits on the wallpaper; touching every ancestor's x/y makes
+                // this follow the widget when it is moved or resized
+                readonly property rect area: {
+                    const wp = root.wallpaperItem
+                    if (!wp || !visible) return Qt.rect(0, 0, 0, 0)
+                    let deps = 0
+                    for (let p = blurLayer; p; p = p.parent) deps += p.x + p.y + p.width
+                    for (let p = wp; p; p = p.parent) deps += p.x + p.y
+                    const pt = blurLayer.mapToItem(wp, 0, 0)
+                    return Qt.rect(pt.x, pt.y, width, height)
+                }
+                // blur a bit more than the fence so its edges are not darkened
+                readonly property real pad: Math.ceil(root.blurRadius * 1.5)
+                readonly property rect padded: {
+                    const wp = root.wallpaperItem
+                    if (!wp || area.width <= 0) return Qt.rect(0, 0, 1, 1)
+                    const x0 = Math.max(0, Math.floor(area.x - pad)), y0 = Math.max(0, Math.floor(area.y - pad))
+                    const x1 = Math.min(wp.width, Math.ceil(area.x + area.width + pad))
+                    const y1 = Math.min(wp.height, Math.ceil(area.y + area.height + pad))
+                    return Qt.rect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0))
+                }
+
+                ShaderEffectSource {
+                    id: wallpaperSource
+                    visible: false
+                    sourceItem: blurLayer.visible ? root.wallpaperItem : null
+                    sourceRect: blurLayer.padded
+                    width: blurLayer.padded.width
+                    height: blurLayer.padded.height
+                    live: true
+                    smooth: true
+                }
+                MultiEffect {
+                    id: blurEffect
+                    visible: false
+                    layer.enabled: blurLayer.visible
+                    source: wallpaperSource
+                    width: blurLayer.padded.width
+                    height: blurLayer.padded.height
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blurMax: 64
+                    blur: Math.min(1, root.blurRadius / 64)
+                    blurMultiplier: Math.max(0, root.blurRadius / 64 - 1)
+                }
+                // the fence's shape: the Plasma style's frame, or a rounded rectangle
+                Item {
+                    id: blurMask
+                    anchors.fill: parent
+                    visible: false
+                    layer.enabled: blurLayer.visible
+                    KSvg.FrameSvgItem {
+                        anchors.fill: parent
+                        visible: root.svgStyle
+                        imagePath: bgSvg.imagePath
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !root.svgStyle
+                        radius: frame.radius
+                        color: "white"
+                    }
+                }
+                ShaderEffect {
+                    anchors.fill: parent
+                    property var source: blurEffect
+                    property var maskSource: blurMask
+                    property matrix4x4 colorMatrix: root.blurColorMatrix
+                    property vector4d cropRect: Qt.vector4d(
+                        (blurLayer.area.x - blurLayer.padded.x) / blurLayer.padded.width,
+                        (blurLayer.area.y - blurLayer.padded.y) / blurLayer.padded.height,
+                        blurLayer.area.width / blurLayer.padded.width,
+                        blurLayer.area.height / blurLayer.padded.height)
+                    property real noiseStrength: root.blurParams.noise
+                    fragmentShader: Qt.resolvedUrl("../shaders/fenceblur.frag.qsb")
+                }
+            }
 
             // -- backgrounds
             KSvg.FrameSvgItem {
