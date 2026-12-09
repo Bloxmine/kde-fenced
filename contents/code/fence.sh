@@ -9,11 +9,20 @@
 #                                                 create a symlink (a "shortcut") to it;
 #                                                 prints the new file names
 #   fence.sh release  FENCE_DIR DESKTOP NAME...-> move items back onto the desktop
-#   fence.sh releaseall FENCE_DIR DESKTOP
+#   fence.sh releaseall FENCE_DIR DESKTOP      -> every tab's items back to the desktop
 #   fence.sh trash    PATH...
 #   fence.sh open     PATH...
 #   fence.sh properties URL...                 -> file manager's Properties dialog
 #   fence.sh showitem URL                      -> open the folder containing URL, item selected
+#   fence.sh blurconfig                        -> the KWin blur effect and its settings
+#
+# Tabs: a fence's own folder is its first tab ("main"). Further tabs are folders in
+# FENCE_DIR/.tabs/<id>; FENCE_DIR/.fence-tabs lists "id<TAB>title" in display order.
+#   fence.sh tabs      FENCE_DIR                   -> "id<TAB>title" lines (none: single tab)
+#   fence.sh tabadd    FENCE_DIR MAIN_TITLE TITLE  -> prints the new tab's id
+#   fence.sh tabrename FENCE_DIR ID TITLE
+#   fence.sh tabmove   FENCE_DIR ID DELTA          -> move a tab left (-1) or right (+1)
+#   fence.sh tabremove FENCE_DIR ID DESKTOP        -> its items go back to the desktop
 
 set -u
 cmd=${1:-}; shift || true
@@ -117,10 +126,68 @@ release)
 releaseall)
     dir=$1 desktop=$2
     shopt -s nullglob
-    for f in "$dir"/*; do
-        mv -- "$f" "$(unique_dest "$desktop" "${f##*/}")"
+    for d in "$dir" "$dir"/.tabs/*/; do
+        d=${d%/}
+        for f in "$d"/*; do
+            mv -- "$f" "$(unique_dest "$desktop" "${f##*/}")"
+        done
     done
-    rmdir -- "$dir" 2>/dev/null
+    rm -f -- "$dir/.fence-tabs"
+    rmdir -- "$dir"/.tabs/*/ "$dir/.tabs" "$dir" 2>/dev/null
+    ;;
+tabs)
+    base=$1 f=$1/.fence-tabs
+    [[ -f $f ]] || exit 0
+    listed=" "
+    while IFS=$'\t' read -r id title; do
+        [[ -n $id && ( $id == main || -d $base/.tabs/$id ) ]] || continue
+        printf '%s\t%s\n' "$id" "${title:-$id}"
+        listed+="$id "
+    done < "$f"
+    # tab folders missing from the list (say, after editing it by hand) still show up
+    shopt -s nullglob
+    for d in "$base"/.tabs/*/; do
+        id=${d%/}; id=${id##*/}
+        [[ $listed == *" $id "* ]] || printf '%s\t%s\n' "$id" "$id"
+    done
+    ;;
+tabadd)
+    base=$1 f=$1/.fence-tabs
+    mkdir -p -- "$base/.tabs"
+    [[ -f $f ]] || printf 'main\t%s\n' "$2" > "$f"
+    n=2
+    while [[ -e $base/.tabs/t$n ]] || grep -q "^t$n"$'\t' "$f"; do n=$((n + 1)); done
+    mkdir -- "$base/.tabs/t$n"
+    printf 't%s\t%s\n' "$n" "$3" >> "$f"
+    echo "t$n"
+    ;;
+tabrename)
+    f=$1/.fence-tabs
+    [[ -f $f ]] || exit 0
+    ID=$2 TITLE=$3 awk 'BEGIN { FS = OFS = "\t" } $1 == ENVIRON["ID"] { $2 = ENVIRON["TITLE"] } { print }' "$f" > "$f.tmp" &&
+        mv -- "$f.tmp" "$f"
+    ;;
+tabmove)
+    f=$1/.fence-tabs
+    [[ -f $f ]] || exit 0
+    ID=$2 D=$3 awk '
+        { line[NR] = $0; split($0, a, "\t"); if (a[1] == ENVIRON["ID"]) at = NR }
+        END {
+            to = at + ENVIRON["D"]
+            if (at && to >= 1 && to <= NR) { t = line[at]; line[at] = line[to]; line[to] = t }
+            for (i = 1; i <= NR; i++) print line[i]
+        }' "$f" > "$f.tmp" && mv -- "$f.tmp" "$f"
+    ;;
+tabremove)
+    base=$1 id=$2 desktop=$3 f=$1/.fence-tabs
+    [[ -f $f ]] || exit 0
+    d=$base; [[ $id == main ]] || d=$base/.tabs/$id
+    shopt -s nullglob
+    for item in "$d"/*; do
+        mv -- "$item" "$(unique_dest "$desktop" "${item##*/}")"
+    done
+    [[ $id == main ]] || rmdir -- "$d" 2>/dev/null
+    ID=$id awk 'BEGIN { FS = "\t" } $1 != ENVIRON["ID"]' "$f" > "$f.tmp" && mv -- "$f.tmp" "$f"
     ;;
 trash)
     gio trash -- "$@"

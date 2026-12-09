@@ -22,6 +22,16 @@ PlasmoidItem {
     readonly property string fencePath: cfg.folderName ? desktopPath + "/.fences/" + cfg.folderName : ""
     readonly property string helper: urlToPath(Qt.resolvedUrl("../code/fence.sh"))
 
+    // ---- tabs ----------------------------------------------------------------
+    // The fence folder is the first tab ("main"); further tabs are <fence>/.tabs/<id>,
+    // and <fence>/.fence-tabs keeps their titles and order (see fence.sh).
+    property var tabs: [{ id: "main", title: cfg.title }]
+    readonly property bool hasTabs: tabs.length > 1
+    readonly property string currentTabId: tabs.some(t => t.id === cfg.currentTab) ? cfg.currentTab : tabs[0].id
+    readonly property int currentTabIndex: Math.max(0, tabs.findIndex(t => t.id === currentTabId))
+    readonly property string tabPath: tabDir(currentTabId)    // folder shown right now
+    function tabDir(id) { return !fencePath ? "" : id === "main" ? fencePath : fencePath + "/.tabs/" + id }
+
     // ---- appearance ----------------------------------------------------------
     // backgroundStyle: 0 Plasma style, 1 Plasma translucent, 2 colour scheme, 3 custom colour, 4 none
     readonly property int bgStyle: cfg.backgroundStyle
@@ -64,6 +74,8 @@ PlasmoidItem {
     property var allItems: []
     property bool ready: false
     property bool renaming: false
+    property string renameTarget: ""                // "" = the fence title, otherwise a tab id
+    property bool rebuildAfterDrag: false
     property int selectionRevision: 0
     property int selectedCount: 0
     property int anchorIndex: -1
@@ -93,15 +105,17 @@ PlasmoidItem {
 
     // ---- listing and sorting -------------------------------------------------
     function refresh(cb) {
-        if (!fencePath) return
-        exec.run(helperCmd(["list", fencePath, Qt.locale().name]), out => {
+        if (!tabPath) return
+        const dir = tabPath
+        exec.run(helperCmd(["list", dir, Qt.locale().name]), out => {
+            if (dir !== tabPath) return     // tab changed meanwhile
             const items = []
             for (const line of out.split("\n")) {
                 const f = line.split("\t")
                 if (f.length < 8) continue
                 items.push({ fileName: f[0], name: f[1], iconName: f[2], fallbackIcon: f[3],
                              isDir: f[4] === "1", mtime: Number(f[5]) || 0, mime: f[6],
-                             linkTarget: f[7], path: fencePath + "/" + f[0], selected: false })
+                             linkTarget: f[7], path: dir + "/" + f[0], selected: false })
             }
             allItems = items
             ready = true
@@ -116,7 +130,7 @@ PlasmoidItem {
         if (cfg.sortMode === 3) {
             const order = new Map()
             Array.from(cfg.manualOrder || []).forEach((n, i) => order.set(n, i))
-            const pos = it => order.has(it.fileName) ? order.get(it.fileName) : Number.MAX_SAFE_INTEGER
+            const pos = it => { const k = orderKey(it.fileName); return order.has(k) ? order.get(k) : Number.MAX_SAFE_INTEGER }
             items.sort((a, b) => (pos(a) - pos(b)) || byName(a, b))
         } else {
             const dir = cfg.sortDescending ? -1 : 1
@@ -132,6 +146,8 @@ PlasmoidItem {
     }
 
     function rebuild() {
+        // never replace delegates while one of them is being dragged
+        if (draggedNames.length) { rebuildAfterDrag = true; return }
         const selected = new Set()
         for (let i = 0; i < itemsModel.count; ++i)
             if (itemsModel.get(i).selected) selected.add(itemsModel.get(i).fileName)
@@ -161,9 +177,49 @@ PlasmoidItem {
         const rest = current.filter(n => !moving.has(n))
         const block = current.filter(n => moving.has(n))
         rest.splice(Math.max(0, Math.min(rest.length, pos - before)), 0, ...block)
-        cfg.manualOrder = rest
+        const others = Array.from(cfg.manualOrder || []).filter(k => !isCurrentTabKey(k))
+        cfg.manualOrder = others.concat(rest.map(orderKey))
         cfg.sortMode = 3
         rebuild()
+    }
+
+    // manual order entries: "name" for the first tab, "<tab id>/name" for the others
+    function orderKey(name) { return currentTabId === "main" ? name : currentTabId + "/" + name }
+    function isCurrentTabKey(k) { return currentTabId === "main" ? k.indexOf("/") < 0 : k.startsWith(currentTabId + "/") }
+
+    // ---- tabs ----------------------------------------------------------------
+    function loadTabs(cb) {
+        if (!fencePath) return
+        exec.run(helperCmd(["tabs", fencePath]), out => {
+            const list = []
+            for (const line of out.split("\n")) {
+                const f = line.split("\t")
+                if (f[0]) list.push({ id: f[0], title: f[1] || f[0] })
+            }
+            tabs = list.length ? list : [{ id: "main", title: cfg.title }]
+            if (typeof cb === "function") cb()
+        })
+    }
+    function cleanTitle(t) { return String(t).replace(/[\t\n\r]+/g, " ").trim() }
+    function switchTab(id)     { if (id !== currentTabId) cfg.currentTab = id }
+    function switchTabBy(d) {
+        const n = tabs.length
+        switchTab(tabs[(currentTabIndex + d + n) % n].id)
+    }
+    function addTab() {
+        exec.run(helperCmd(["tabadd", fencePath, cleanTitle(cfg.title), i18n("New Tab")]), out => {
+            const id = out.trim()
+            loadTabs(() => { if (id) { switchTab(id); startRename(id) } })
+        })
+    }
+    function renameTab(id, title) { exec.run(helperCmd(["tabrename", fencePath, id, cleanTitle(title)]), () => loadTabs()) }
+    function moveTab(id, d)       { exec.run(helperCmd(["tabmove", fencePath, id, String(d)]), () => loadTabs()) }
+    function removeTab(id)        { exec.run(helperCmd(["tabremove", fencePath, id, desktopPath]), () => loadTabs(() => refresh())) }
+    function tabTitle(id)         { const t = tabs.find(t => t.id === id); return t ? t.title : "" }
+    function startRename(target)  { renameTarget = target; renaming = true }
+    // move files (from any tab of this fence) into another tab
+    function moveToTab(paths, id) {
+        if (paths.length) exec.run(helperCmd(["add", tabDir(id), desktopPath].concat(paths)), () => refresh())
     }
 
     // ---- selection -----------------------------------------------------------
@@ -206,7 +262,7 @@ PlasmoidItem {
     function urisOf(ix)  { return ix.map(i => pathToUrl(itemsModel.get(i).path)).join("\r\n") + "\r\n" }
 
     // ---- actions -------------------------------------------------------------
-    function addUrls(urls, pos) {
+    function addUrls(urls, pos, tabId) {
         const paths = []
         for (const u of urls) {
             const s = String(u)
@@ -214,18 +270,19 @@ PlasmoidItem {
             else if (s.startsWith("applications:")) paths.push(s)
         }
         if (!paths.length) return
-        exec.run(helperCmd(["add", fencePath, desktopPath].concat(paths)), out => {
+        const intoOtherTab = !!tabId && tabId !== currentTabId
+        exec.run(helperCmd(["add", tabDir(tabId || currentTabId), desktopPath].concat(paths)), out => {
             const added = out.split("\n").filter(n => n.length)
-            refresh(() => { if (pos >= 0 && added.length) moveItemsTo(added, pos) })
+            refresh(() => { if (!intoOtherTab && pos >= 0 && added.length) moveItemsTo(added, pos) })
         })
     }
     function openItems(ix)      { if (ix.length) exec.run(helperCmd(["open"].concat(pathsOf(ix)))) }
-    function releaseItems(ix)   { exec.run(helperCmd(["release", fencePath, desktopPath].concat(namesOf(ix))), () => refresh()) }
+    function releaseItems(ix)   { exec.run(helperCmd(["release", tabPath, desktopPath].concat(namesOf(ix))), () => refresh()) }
     function trashItems(ix)     { exec.run(helperCmd(["trash"].concat(pathsOf(ix))), () => refresh()) }
     function showProperties(ix) { exec.run(helperCmd(["properties"].concat(ix.map(i => pathToUrl(itemsModel.get(i).path))))) }
     function showTarget(i)      { exec.run(helperCmd(["showitem", pathToUrl(itemsModel.get(i).linkTarget)])) }
-    function openFenceFolder()  { exec.run(helperCmd(["open", fencePath])) }
-    function releaseAll()       { exec.run(helperCmd(["releaseall", fencePath, desktopPath]), () => refresh()) }
+    function openFenceFolder()  { exec.run(helperCmd(["open", tabPath])) }
+    function releaseAll()       { exec.run(helperCmd(["releaseall", fencePath, desktopPath]), () => loadTabs(() => refresh())) }
     function setRolledUp(v)     { peek = false; cfg.rolledUp = v }
     function removeFence() {
         exec.run(helperCmd(["releaseall", fencePath, desktopPath]), () => {
@@ -300,7 +357,7 @@ PlasmoidItem {
 
     // Watches the fence folder so changes made elsewhere (Dolphin, the desktop) show up.
     FolderListModel {
-        folder: root.ready ? root.pathToUrl(root.fencePath) : ""
+        folder: root.ready ? root.pathToUrl(root.tabPath) : ""
         showDirs: true
         showHidden: false
         onCountChanged: refreshTimer.restart()
@@ -325,9 +382,11 @@ PlasmoidItem {
         }
     }
 
-    onFencePathChanged: refresh()
+    onFencePathChanged: loadTabs()
+    onTabPathChanged: { anchorIndex = -1; itemsModel.clear(); refresh() }
     Component.onCompleted: {
         if (!cfg.folderName) cfg.folderName = "Fence-" + Plasmoid.id
+        loadTabs()
         refresh()
     }
 
@@ -336,7 +395,12 @@ PlasmoidItem {
         PlasmaCore.Action {
             text: i18n("Rename Fence…")
             icon.name: "edit-rename"
-            onTriggered: root.renaming = true
+            onTriggered: root.startRename("")
+        },
+        PlasmaCore.Action {
+            text: i18n("Add Tab")
+            icon.name: "tab-new"
+            onTriggered: root.addTab()
         },
         PlasmaCore.Action {
             text: cfg.rolledUp ? i18n("Unroll") : i18n("Roll Up")
@@ -381,6 +445,7 @@ PlasmoidItem {
 
         property bool dropHover: false
         property int dropPos: -1
+        property int dropTab: -1                    // tab under a drag
 
         // view position at which a drop at (x, y) (in contentArea coordinates) inserts
         function insertPosAt(x, y) {
@@ -571,7 +636,7 @@ PlasmoidItem {
                         anchors.leftMargin: Kirigami.Units.largeSpacing
                         anchors.rightMargin: Kirigami.Units.largeSpacing
                         spacing: Kirigami.Units.smallSpacing
-                        visible: !root.renaming
+                        visible: !root.renaming && !root.hasTabs
 
                         PlasmaComponents.Label {
                             id: titleLabel
@@ -600,14 +665,95 @@ PlasmoidItem {
                         onClicked: mouse => { if (mouse.button === Qt.RightButton) fenceMenu.popup() }
                         onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setRolledUp(!root.cfg.rolledUp) }
                     }
+
+                    // tabs, shown in place of the title once a fence has more than one
+                    RowLayout {
+                        id: tabBar
+                        anchors.fill: parent
+                        anchors.margins: Kirigami.Units.smallSpacing / 2
+                        spacing: Kirigami.Units.smallSpacing / 2
+                        visible: root.hasTabs && !root.renaming
+                        // pills: dark on light text, light on dark text
+                        readonly property color pillColor: root.luminance(root.textColor) > 0.5 ? Qt.rgba(0, 0, 0, 0.35) : Qt.rgba(1, 1, 1, 0.55)
+
+                        Repeater {
+                            model: root.tabs
+                            delegate: Item {
+                                id: tabItem
+                                required property int index
+                                required property var modelData
+                                readonly property bool active: modelData.id === root.currentTabId
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: 1    // equal widths
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Math.min(height / 2, Kirigami.Units.cornerRadius * 1.5)
+                                    color: fence.dropTab === tabItem.index ? root.withAlpha(Kirigami.Theme.highlightColor, 0.5)
+                                         : tabBar.pillColor
+                                    opacity: tabItem.active || fence.dropTab === tabItem.index ? 1 : tabMouse.containsMouse ? 0.5 : 0
+                                    Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+                                }
+                                PlasmaComponents.Label {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Kirigami.Units.smallSpacing
+                                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                                    text: tabItem.modelData.title
+                                    color: root.textColor
+                                    opacity: tabItem.active ? 1 : 0.6
+                                    font.weight: Font.DemiBold
+                                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * [0.85, 1, 1.25][root.cfg.titleSize]
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                }
+                                MouseArea {
+                                    id: tabMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        if (mouse.button === Qt.RightButton) {
+                                            tabMenu.tabId = tabItem.modelData.id
+                                            tabMenu.popup()
+                                        } else {
+                                            root.switchTab(tabItem.modelData.id)
+                                        }
+                                    }
+                                    onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) root.setRolledUp(!root.cfg.rolledUp) }
+                                }
+                            }
+                        }
+                        // scroll over the tabs to switch between them
+                        WheelHandler {
+                            target: null
+                            property real accum: 0
+                            onWheel: ev => {
+                                accum += ev.angleDelta.y || ev.angleDelta.x
+                                if (Math.abs(accum) >= 120) { root.switchTabBy(accum > 0 ? -1 : 1); accum = 0 }
+                            }
+                        }
+                    }
+
                     PlasmaComponents.TextField {
                         id: titleEdit
                         anchors.centerIn: parent
                         width: Math.min(parent.width - Kirigami.Units.smallSpacing * 2, Kirigami.Units.gridUnit * 14)
                         visible: root.renaming
                         horizontalAlignment: Text.AlignHCenter
-                        onVisibleChanged: if (visible) { text = root.cfg.title; selectAll(); forceActiveFocus() }
-                        onAccepted: { if (text.trim()) root.cfg.title = text.trim(); root.renaming = false }
+                        onVisibleChanged: if (visible) {
+                            text = root.renameTarget ? root.tabTitle(root.renameTarget) : root.cfg.title
+                            selectAll(); forceActiveFocus()
+                        }
+                        onAccepted: {
+                            const t = root.cleanTitle(text)
+                            if (t) {
+                                if (root.renameTarget) root.renameTab(root.renameTarget, t)
+                                else root.cfg.title = t
+                            }
+                            root.renaming = false
+                        }
                         Keys.onEscapePressed: root.renaming = false
                         onActiveFocusChanged: if (!activeFocus) root.renaming = false
                     }
@@ -679,6 +825,10 @@ PlasmoidItem {
                                     ? Math.floor((width - Math.min(cols, Math.max(1, count)) * baseCellWidth) / 2) : 0
 
                         FontMetrics { id: metrics; font: Kirigami.Theme.defaultFont }
+                        Connections {
+                            target: root
+                            function onTabPathChanged() { grid.contentY = 0; grid.currentIndex = -1 }
+                        }
 
                         // Ctrl+wheel resizes icons; it sits on the grid so it runs before the grid scrolls
                         WheelHandler {
@@ -803,6 +953,7 @@ PlasmoidItem {
                                         root.draggedNames = []
                                         // apply an internal reorder only now that the drag (and this delegate) is done
                                         if (root.pendingMove) pendingMoveTimer.start()
+                                        if (root.rebuildAfterDrag) { root.rebuildAfterDrag = false; rebuildTimer.start() }
                                         refreshTimer.restart()
                                     }
                                 }
@@ -885,7 +1036,28 @@ PlasmoidItem {
             id: dropArea
             anchors.fill: frame
 
+            // index of the tab under (x, y), or -1
+            function tabIndexAt(x, y) {
+                if (!tabBar.visible) return -1
+                const p = tabBar.mapFromItem(dropArea, x, y)
+                if (p.x < 0 || p.y < 0 || p.x >= tabBar.width || p.y >= tabBar.height) return -1
+                return Math.min(root.tabs.length - 1, Math.floor(p.x / (tabBar.width / root.tabs.length)))
+            }
+            Timer {
+                // hovering a dragged icon over a tab opens it (not for our own icons: their
+                // delegates must stay alive until the drag ends)
+                id: tabSwitchTimer
+                interval: 600
+                onTriggered: if (fence.dropTab >= 0 && !root.draggedNames.length) root.switchTab(root.tabs[fence.dropTab].id)
+            }
+
             function updateDropPos(drag) {
+                const t = tabIndexAt(drag.x, drag.y)
+                if (t !== fence.dropTab) {
+                    fence.dropTab = t
+                    if (t >= 0) tabSwitchTimer.restart(); else tabSwitchTimer.stop()
+                }
+                if (t >= 0) { fence.dropPos = -1; return }
                 const internal = root.draggedNames.length > 0
                 if (root.collapsed || (!internal && root.cfg.sortMode !== 3)) { fence.dropPos = -1; return }
                 const p = contentArea.mapFromItem(dropArea, drag.x, drag.y)
@@ -905,15 +1077,28 @@ PlasmoidItem {
             onExited: {
                 fence.dropHover = false
                 fence.dropPos = -1
+                fence.dropTab = -1
+                tabSwitchTimer.stop()
                 root.dropInside = false
                 if (root.peek) peekClose.restart()
             }
             onDropped: drop => {
                 const pos = fence.dropPos
+                const t = tabIndexAt(drop.x, drop.y)
                 fence.dropHover = false
                 fence.dropPos = -1
+                fence.dropTab = -1
+                tabSwitchTimer.stop()
                 root.dropInside = false
                 if (root.peek) peekClose.restart()
+
+                // dropped on another tab: the icons go into that tab
+                const targetTab = t >= 0 && root.tabs[t].id !== root.currentTabId ? root.tabs[t].id : ""
+                if (targetTab && root.draggedNames.length) {
+                    root.moveToTab(root.draggedNames.map(n => root.tabPath + "/" + n), targetTab)
+                    drop.accept(Qt.MoveAction)
+                    return
+                }
 
                 if (root.draggedNames.length) {
                     // rearranging inside this fence
@@ -923,10 +1108,10 @@ PlasmoidItem {
                 }
                 const urls = drop.urls.filter(u => {
                     const p = root.urlToPath(u)
-                    return p.substring(0, p.lastIndexOf("/")) !== root.fencePath
+                    return p.substring(0, p.lastIndexOf("/")) !== root.tabPath
                 })
                 if (!urls.length) { drop.accept(Qt.IgnoreAction); return }
-                root.addUrls(urls, root.cfg.sortMode === 3 ? pos : -1)
+                root.addUrls(urls, root.cfg.sortMode === 3 ? pos : -1, targetTab)
                 drop.accept(Qt.MoveAction)
             }
         }
@@ -957,6 +1142,18 @@ PlasmoidItem {
                 enabled: !root.locked
                 onTriggered: root.releaseItems(itemMenu.indices)
             }
+            // "Move to <tab>" entries are inserted here (index 4 onwards)
+            Instantiator {
+                model: root.locked ? [] : root.tabs.filter(t => t.id !== root.currentTabId)
+                delegate: PlasmaComponents.MenuItem {
+                    required property var modelData
+                    text: i18n("Move to “%1”", modelData.title)
+                    icon.name: "tab-detach"
+                    onTriggered: root.moveToTab(root.pathsOf(itemMenu.indices), modelData.id)
+                }
+                onObjectAdded: (i, o) => itemMenu.insertItem(4 + i, o)
+                onObjectRemoved: (i, o) => itemMenu.removeItem(o)
+            }
             PlasmaComponents.MenuItem {
                 text: i18n("Move to Trash")
                 icon.name: "user-trash"
@@ -968,6 +1165,48 @@ PlasmoidItem {
                 text: i18n("Properties")
                 icon.name: "document-properties"
                 onTriggered: root.showProperties(itemMenu.indices)
+            }
+        }
+
+        PlasmaComponents.Menu {
+            id: tabMenu
+            property string tabId: ""
+            readonly property int tabIndex: root.tabs.findIndex(t => t.id === tabId)
+
+            PlasmaComponents.MenuItem {
+                text: i18n("Rename Tab…")
+                icon.name: "edit-rename"
+                onTriggered: { root.switchTab(tabMenu.tabId); root.startRename(tabMenu.tabId) }
+            }
+            PlasmaComponents.MenuItem {
+                text: i18n("Move Left")
+                icon.name: "go-previous"
+                enabled: tabMenu.tabIndex > 0
+                onTriggered: root.moveTab(tabMenu.tabId, -1)
+            }
+            PlasmaComponents.MenuItem {
+                text: i18n("Move Right")
+                icon.name: "go-next"
+                enabled: tabMenu.tabIndex >= 0 && tabMenu.tabIndex < root.tabs.length - 1
+                onTriggered: root.moveTab(tabMenu.tabId, 1)
+            }
+            PlasmaComponents.MenuItem {
+                text: i18n("Add Tab")
+                icon.name: "tab-new"
+                onTriggered: root.addTab()
+            }
+            PlasmaComponents.MenuSeparator {}
+            PlasmaComponents.MenuItem {
+                text: i18n("Remove Tab (Icons Go to Desktop)")
+                icon.name: "tab-close"
+                enabled: root.tabs.length > 1 && !root.locked
+                onTriggered: root.removeTab(tabMenu.tabId)
+            }
+            PlasmaComponents.MenuSeparator {}
+            PlasmaComponents.MenuItem {
+                text: i18n("Fence Options")
+                icon.name: "configure"
+                onTriggered: fenceMenu.popup()
             }
         }
 
@@ -1021,9 +1260,14 @@ PlasmoidItem {
             }
             PlasmaComponents.MenuSeparator {}
             PlasmaComponents.MenuItem {
-                text: i18n("Rename Fence…")
+                text: root.hasTabs ? i18n("Rename Tab…") : i18n("Rename Fence…")
                 icon.name: "edit-rename"
-                onTriggered: root.renaming = true
+                onTriggered: root.startRename(root.hasTabs ? root.currentTabId : "")
+            }
+            PlasmaComponents.MenuItem {
+                text: i18n("Add Tab")
+                icon.name: "tab-new"
+                onTriggered: root.addTab()
             }
             PlasmaComponents.MenuItem {
                 text: root.cfg.rolledUp ? i18n("Unroll") : i18n("Roll Up")
@@ -1046,7 +1290,7 @@ PlasmoidItem {
             PlasmaComponents.MenuItem {
                 text: i18n("Return All Icons to Desktop")
                 icon.name: "edit-undo"
-                enabled: itemsModel.count > 0 && !root.locked
+                enabled: (itemsModel.count > 0 || root.hasTabs) && !root.locked
                 onTriggered: root.releaseAll()
             }
             PlasmaComponents.MenuSeparator {}

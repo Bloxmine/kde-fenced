@@ -7,6 +7,8 @@
     <entry name="title" type="String"><default>Fence</default></entry>
     <entry name="folderName" type="String"><default></default></entry>
     <entry name="rolledUp" type="Bool"><default>false</default></entry>
+    <!-- id of the open tab ("main" is the fence folder itself) -->
+    <entry name="currentTab" type="String"><default>main</default></entry>
     <entry name="locked" type="Bool"><default>false</default></entry>
     <!-- 0 = follow system, 1 = single click, 2 = double click -->
     <entry name="clickMode" type="Int"><default>0</default></entry>

@@ -7,6 +7,7 @@ Fences for the KDE Plasma 6 desktop. A fence is a titled box on the desktop that
 ## Features
 
 - **Drag and drop:** drag icons from the desktop into a fence, between fences, or back out. You can also drop in files from Dolphin or apps from the launcher.
+- **Tabs:** split a fence into tabs such as *Streaming*, *Games* and *Social*. The tabs replace the title bar. Drop icons onto a tab to move them there. Hovering a dragged icon over a tab opens it, and scrolling over the tabs switches between them.
 - **Roll up:** double-click the title bar to collapse a fence to just its title. You can make a rolled-up fence open while the pointer is over it.
 - **Arranging:** sort by name, type or date modified, or drag icons into your own order.
 - **Selecting:** click, Ctrl+click, Shift+click, drag a selection rectangle, or press Ctrl+A. Actions apply to everything selected.
@@ -65,12 +66,17 @@ kpackagetool6 -t Plasma/Applet -r io.github.bloxmine.kdefenced
 | Rearrange icons | Drag them within the fence. This switches the fence to **Manual** order. |
 | Roll a fence up or down | Double-click its title bar |
 | Rename a fence | Right-click the title bar and choose **Rename Fence…** |
+| Add a tab | Right-click the fence and choose **Add Tab**, then type its name |
+| Move icons to another tab | Drop them on the tab, or right-click them and choose **Move to "…"** |
+| Rename, reorder or remove a tab | Right-click the tab. Removing a tab puts its icons back on the desktop. |
 | Resize icons | Hold Ctrl and scroll over the fence, or right-click and choose **Icon Size** |
 | Change the look | Right-click the fence and choose **Configure Fence…** |
 
 ## How it works
 
 A fence stores its icons in a hidden folder, `~/Desktop/.fences/<folder>`. Plasma doesn't show hidden folders on the desktop, so icons in a fence disappear from the desktop. Each fence uses a different folder, set under *Configure → General → Storage folder*.
+
+Tabs live inside the fence's folder. The first tab is the folder itself. Each extra tab is a hidden subfolder in `.tabs/`, and `.fence-tabs` stores the tab names and order. So restoring a fence by its folder name brings its tabs back too. Each tab has its own manual order.
 
 - Icons dragged from the desktop or another fence are **moved**.
 - Files dropped from anywhere else get a **shortcut** (symlink) instead. The original file stays where it is.
