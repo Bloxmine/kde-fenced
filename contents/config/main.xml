@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="title" type="String"><default>Fence</default></entry>
+    <entry name="folderName" type="String"><default></default></entry>
+    <entry name="rolledUp" type="Bool"><default>false</default></entry>
+    <entry name="locked" type="Bool"><default>false</default></entry>
+    <!-- 0 = follow system, 1 = single click, 2 = double click -->
+    <entry name="clickMode" type="Int"><default>0</default></entry>
+    <entry name="hoverUnroll" type="Bool"><default>false</default></entry>
+  </group>
+  <group name="Appearance">
+    <!-- 0 = Plasma style, 1 = Plasma style (translucent), 2 = theme colours, 3 = custom colour, 4 = none -->
+    <entry name="backgroundStyle" type="Int"><default>0</default></entry>
+    <entry name="backgroundColor" type="Color"><default>#10182a</default></entry>
+    <entry name="backgroundOpacity" type="Int"><default>100</default></entry>
+    <!-- -1 = theme default -->
+    <entry name="cornerRadius" type="Int"><default>-1</default></entry>
+    <entry name="showBorder" type="Bool"><default>true</default></entry>
+    <entry name="showTitleBar" type="Bool"><default>true</default></entry>
+    <!-- 0 = left, 1 = centre, 2 = right -->
+    <entry name="titleAlignment" type="Int"><default>1</default></entry>
+    <!-- 0 = small, 1 = normal, 2 = large -->
+    <entry name="titleSize" type="Int"><default>1</default></entry>
+    <entry name="showCountRolledUp" type="Bool"><default>true</default></entry>
+    <entry name="textShadow" type="Bool"><default>true</default></entry>
+  </group>
+  <group name="Icons">
+    <entry name="iconSize" type="Int"><default>48</default></entry>
+    <entry name="horizontalGap" type="Int"><default>4</default></entry>
+    <entry name="verticalGap" type="Int"><default>4</default></entry>
+    <entry name="showLabels" type="Bool"><default>true</default></entry>
+    <entry name="labelLines" type="Int"><default>2</default></entry>
+    <entry name="spreadIcons" type="Bool"><default>true</default></entry>
+    <!-- when not spread: 0 = left, 1 = centre -->
+    <entry name="iconAlignment" type="Int"><default>0</default></entry>
+  </group>
+  <group name="Arrangement">
+    <!-- 0 = name, 1 = type, 2 = date modified, 3 = manual -->
+    <entry name="sortMode" type="Int"><default>0</default></entry>
+    <entry name="sortDescending" type="Bool"><default>false</default></entry>
+    <entry name="foldersFirst" type="Bool"><default>true</default></entry>
+    <entry name="manualOrder" type="StringList"><default></default></entry>
+  </group>
+</kcfg>

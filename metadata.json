@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "io.github.bloxmine.kdefenced",
+        "Name": "Fenced",
+        "Description": "Fences for the Plasma desktop: titled boxes that hold desktop icons. Drag icons in to tidy them away, drag them out to put them back.",
+        "Icon": "view-grid-symbolic",
+        "Category": "File System",
+        "License": "GPL-2.0-or-later",
+        "Version": "2.0",
+        "Website": "https://github.com/Bloxmine/kde-fenced",
+        "BugReportUrl": "https://github.com/Bloxmine/kde-fenced/issues",
+        "FormFactors": ["desktop"],
+        "Authors": [{ "Name": "Bloxmine" }]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

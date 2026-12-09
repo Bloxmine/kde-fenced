@@ -1,0 +1,91 @@
+# Fenced
+
+Fences for the KDE Plasma 6 desktop. A fence is a titled box on the desktop that holds desktop icons. Drag icons into it to tidy them away. Drag them out to put them back.
+
+![A fence called "Programs" holding app icons](docs/screenshot.png)
+
+## Features
+
+- **Drag and drop:** drag icons from the desktop into a fence, between fences, or back out. You can also drop in files from Dolphin or apps from the launcher.
+- **Roll up:** double-click the title bar to collapse a fence to just its title. You can make a rolled-up fence open while the pointer is over it.
+- **Arranging:** sort by name, type or date modified, or drag icons into your own order.
+- **Selecting:** click, Ctrl+click, Shift+click, drag a selection rectangle, or press Ctrl+A. Actions apply to everything selected.
+- **Icons:** set the size, the gaps between icons, how many lines of name show, and whether icons spread across the full width. Hold Ctrl and scroll to resize icons quickly.
+- **Plasma themes:** use your Plasma style's background (solid or translucent), your colour scheme, a custom colour, or no background at all.
+- **Title bar:** show or hide it, set its alignment and size, and show the icon count when the fence is rolled up.
+- **Keyboard:** arrow keys move, Enter opens, Delete moves to the Trash, Esc clears the selection.
+- **Lock:** stop icons being added, removed or moved by accident.
+- **Menus:** right-click an icon to open it, move it back to the desktop, move it to the Trash, or open its Properties. Right-click a fence for sorting, icon size, rename, roll up, lock and settings.
+- **Clicks:** opens icons with a single or double click, following your system setting by default.
+
+## Requirements
+
+- KDE Plasma 6.0 or newer
+- `bash`, `kioclient`, `gio`, `file` and `dbus-send`. A normal Plasma desktop already has these.
+
+## Install
+
+```sh
+git clone https://github.com/Bloxmine/kde-fenced.git
+cd kde-fenced
+./install.sh
+```
+
+Then right-click the desktop, choose **Add or Manage Widgets…**, and drag **Fenced** onto the desktop. Add one widget for each fence you want, then resize and place it.
+
+Without the script:
+
+```sh
+kpackagetool6 -t Plasma/Applet -i .   # install
+```
+
+## Update
+
+```sh
+git pull
+./install.sh                                   # or: kpackagetool6 -t Plasma/Applet -u .
+systemctl --user restart plasma-plasmashell    # reload Plasma to load the new version
+```
+
+## Uninstall
+
+First use **Return All Icons to Desktop** on each fence, then remove the fences. After that, run:
+
+```sh
+kpackagetool6 -t Plasma/Applet -r io.github.bloxmine.kdefenced
+```
+
+## Using fences
+
+| To… | Do this |
+| --- | --- |
+| Put an icon in a fence | Drag it from the desktop onto the fence |
+| Take it out | Drag it onto the desktop and choose *Move Here*, or right-click it and choose **Move Back to Desktop** |
+| Rearrange icons | Drag them within the fence. This switches the fence to **Manual** order. |
+| Roll a fence up or down | Double-click its title bar |
+| Rename a fence | Right-click the title bar and choose **Rename Fence…** |
+| Resize icons | Hold Ctrl and scroll over the fence, or right-click and choose **Icon Size** |
+| Change the look | Right-click the fence and choose **Configure Fence…** |
+
+## How it works
+
+A fence stores its icons in a hidden folder, `~/Desktop/.fences/<folder>`. Plasma doesn't show hidden folders on the desktop, so icons in a fence disappear from the desktop. Each fence uses a different folder, set under *Configure → General → Storage folder*.
+
+- Icons dragged from the desktop or another fence are **moved**.
+- Files dropped from anywhere else get a **shortcut** (symlink) instead. The original file stays where it is.
+
+Removing a fence widget does **not** delete its icons, but they stay hidden. Use **Remove Fence** from the fence's right-click menu: it returns the icons to the desktop first. If you removed a fence another way, add a new one and enter the old folder name under *Storage folder*.
+
+## Troubleshooting
+
+To see errors, watch Plasma's log while you use a fence:
+
+```sh
+journalctl --user -f | grep -i -e fenced -e plasmashell
+```
+
+If a change doesn't show up after updating, restart Plasma with `systemctl --user restart plasma-plasmashell`.
+
+## Licence
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
