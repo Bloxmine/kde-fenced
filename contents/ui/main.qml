@@ -512,32 +512,15 @@ PlasmoidItem {
                         onClicked: mouse => { if (mouse.button === Qt.RightButton) fenceMenu.popup() }
                     }
 
-                    // Ctrl+wheel resizes icons; plain wheel scrolls (the grid itself ignores the mouse)
-                    WheelHandler {
-                        target: null
-                        property real zoomAccum: 0
-                        onWheel: ev => {
-                            if (ev.modifiers & Qt.ControlModifier) {
-                                zoomAccum += ev.angleDelta.y
-                                if (Math.abs(zoomAccum) >= 120) {
-                                    root.stepIconSize(zoomAccum > 0 ? 1 : -1)
-                                    zoomAccum = 0
-                                }
-                                return
-                            }
-                            const maxY = Math.max(0, grid.contentHeight - grid.height)
-                            if (maxY <= 0) { ev.accepted = false; return }
-                            const dy = ev.pixelDelta.y !== 0 ? ev.pixelDelta.y
-                                     : ev.angleDelta.y / 120 * Math.max(grid.cellHeight / 2, Kirigami.Units.gridUnit * 2)
-                            grid.contentY = Math.max(0, Math.min(maxY, grid.contentY - dy))
-                        }
-                    }
-
                     GridView {
                         id: grid
                         anchors.fill: parent
                         model: itemsModel
-                        interactive: false          // desktop-like: dragging moves icons, wheel scrolls
+                        // The grid handles the wheel (and touch flicks) itself, like Plasma's Folder View
+                        // widget; on the desktop a wheel event the grid ignores never reaches the fence.
+                        // Mouse drags are left to the icons (drag and drop) and the background (selection).
+                        acceptedButtons: Qt.NoButton
+                        boundsBehavior: Flickable.StopAtBounds
                         clip: true
                         currentIndex: -1
                         focus: true
@@ -553,6 +536,21 @@ PlasmoidItem {
                                     ? Math.floor((width - Math.min(cols, Math.max(1, count)) * baseCellWidth) / 2) : 0
 
                         FontMetrics { id: metrics; font: Kirigami.Theme.defaultFont }
+
+                        // Ctrl+wheel resizes icons; it sits on the grid so it runs before the grid scrolls
+                        WheelHandler {
+                            parent: grid
+                            target: null
+                            acceptedModifiers: Qt.ControlModifier
+                            property real zoomAccum: 0
+                            onWheel: ev => {
+                                zoomAccum += ev.angleDelta.y
+                                if (Math.abs(zoomAccum) >= 120) {
+                                    root.stepIconSize(zoomAccum > 0 ? 1 : -1)
+                                    zoomAccum = 0
+                                }
+                            }
+                        }
 
                         Keys.onPressed: event => {
                             const n = itemsModel.count
